@@ -10,7 +10,7 @@
     "typescript": "^5"
   },
   "dependencies": {
-    "@google/generative-ai": "^0.24.1",
+    "@anthropic-ai/sdk": "^1.17.0",
     "hono": "^4.12.5"
   }
 }
