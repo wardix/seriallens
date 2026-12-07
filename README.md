@@ -101,6 +101,7 @@ Jika `API_KEY` dikosongkan, proteksi nonaktif dan server akan mencatat peringata
 - `ANTHROPIC_API_KEY`: Kunci API dari Anthropic Console.
 - `CLAUDE_MODEL`: Model yang digunakan (default: `claude-haiku-5-5`).
 - `API_KEY`: Kunci untuk mengakses endpoint `/extract-*` lewat header `x-api-key`. Kosongkan untuk menonaktifkan.
+- `LOG_FILE`: Path kustom file log permintaan OCR (opsional, default: `logs/requests.log` relatif terhadap direktori kerja). Direktori induk akan dibuat otomatis bila belum ada.
 
 ## 🐧 Deployment dengan systemd (Linux)
 
@@ -133,7 +134,13 @@ SerialLens menyediakan unit file `systemd` di `deploy/seriallens.service` dengan
    sudo systemctl restart seriallens
    sudo journalctl -u seriallens -f
    ```
-   Log permintaan OCR tersimpan otomatis di `/var/lib/seriallens/logs/requests.log`.
+   Secara default, log permintaan OCR tersimpan di `/var/lib/seriallens/logs/requests.log`. Anda dapat mengarahkannya ke `/var/log/seriallens/requests.log` dengan menyetel `LOG_FILE=/var/log/seriallens/requests.log` di `/etc/seriallens/.env` (direktori tersebut otomatis dibuat dan *writable* lewat `LogsDirectory=seriallens`).
+
+   Jika menggunakan path kustom di luar `/var/lib/seriallens` dan `/var/log/seriallens` (misalnya `/data/logs/seriallens.log`), berikan izin tulis tambahan melalui `sudo systemctl edit seriallens`:
+   ```ini
+   [Service]
+   ReadWritePaths=/data/logs
+   ```
 
 ---
 Dibuat dengan ❤️ menggunakan [Rust](https://www.rust-lang.org) & [Axum](https://github.com/tokio-rs/axum).

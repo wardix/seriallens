@@ -12,6 +12,7 @@ EnvironmentFile=/etc/seriallens/.env
 # Jalankan dengan user non-root dinamis dan direktori state terdedikasi
 DynamicUser=yes
 StateDirectory=seriallens
+LogsDirectory=seriallens
 WorkingDirectory=/var/lib/seriallens
 
 # Auto-restart saat gagal dan beri waktu graceful shutdown untuk request aktif

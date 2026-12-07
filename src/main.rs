@@ -1,6 +1,6 @@
 mod anthropic;
 
-use std::{env, path::PathBuf, sync::Arc};
+use std::{env, path::{Path, PathBuf}, sync::Arc};
 
 use axum::{
     body::Body,
@@ -41,7 +41,7 @@ Return ONLY the MAC Address or 'NOT_FOUND', no explanations, no labels, no extra
 struct AppState {
     anthropic: AnthropicClient,
     api_key: Option<String>,
-    log_dir: PathBuf,
+    log_file: PathBuf,
 }
 
 struct UploadedImage {
@@ -90,14 +90,14 @@ async fn main() {
         .and_then(|p| p.parse().ok())
         .unwrap_or(3000);
 
-    let log_dir = env::current_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join("logs");
+    let base_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let log_file = resolve_log_file(env::var("LOG_FILE").ok().as_deref(), &base_dir);
+    info!("Log file: {}", log_file.display());
 
     let state = Arc::new(AppState {
         anthropic: AnthropicClient::new(anthropic_api_key, model_name.clone()),
         api_key,
-        log_dir,
+        log_file: log_file.clone(),
     });
 
     let app = build_router(state);
@@ -106,6 +106,7 @@ async fn main() {
     println!("\n🚀 SerialLens is starting...");
     println!("📍 Port: {port}");
     println!("🧠 Model: {model_name}");
+    println!("📝 Log file: {}", log_file.display());
 
     let listener = TcpListener::bind(&addr)
         .await
@@ -276,7 +277,7 @@ async fn extract_serial(State(state): State<Arc<AppState>>, multipart: Multipart
             let is_found = serial_number.is_some();
 
             spawn_log_request(
-                state.log_dir.clone(),
+                state.log_file.clone(),
                 "SERIAL",
                 image.filename,
                 state.anthropic.model().to_string(),
@@ -321,7 +322,7 @@ async fn extract_mac(State(state): State<Arc<AppState>>, multipart: Multipart) -
             let is_found = mac_address.is_some();
 
             spawn_log_request(
-                state.log_dir.clone(),
+                state.log_file.clone(),
                 "MAC",
                 image.filename,
                 state.anthropic.model().to_string(),
@@ -359,8 +360,15 @@ fn parse_ocr_value(raw: &str) -> Option<String> {
     }
 }
 
+fn resolve_log_file(env_value: Option<&str>, base_dir: &Path) -> PathBuf {
+    match env_value.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom_path) => PathBuf::from(custom_path),
+        None => base_dir.join("logs").join("requests.log"),
+    }
+}
+
 fn spawn_log_request(
-    log_dir: PathBuf,
+    log_file: PathBuf,
     req_type: &'static str,
     filename: String,
     model: String,
@@ -368,22 +376,27 @@ fn spawn_log_request(
     result: Option<String>,
 ) {
     tokio::spawn(async move {
-        if let Err(err) = write_log_entry(&log_dir, req_type, &filename, &model, found, result.as_deref()).await {
+        if let Err(err) =
+            write_log_entry(&log_file, req_type, &filename, &model, found, result.as_deref()).await
+        {
             error!("Failed to write log: {err}");
         }
     });
 }
 
 async fn write_log_entry(
-    log_dir: &PathBuf,
+    log_file: &Path,
     req_type: &str,
     filename: &str,
     model: &str,
     found: bool,
     result: Option<&str>,
 ) -> std::io::Result<()> {
-    fs::create_dir_all(log_dir).await?;
-    let log_file = log_dir.join("requests.log");
+    if let Some(parent) = log_file.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).await?;
+        }
+    }
     let timestamp = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
     let log_entry = format!(
         "[{timestamp}] Type: {req_type} | Model: {model} | File: {filename} | Found: {found} | Result: {}\n",
@@ -408,7 +421,7 @@ mod tests {
         Arc::new(AppState {
             anthropic: AnthropicClient::new("test-key".to_string(), DEFAULT_MODEL.to_string()),
             api_key: api_key.map(ToString::to_string),
-            log_dir: PathBuf::from("/tmp/seriallens-test-logs"),
+            log_file: PathBuf::from("/tmp/seriallens-test-logs/requests.log"),
         })
     }
 
@@ -482,5 +495,49 @@ mod tests {
         assert_eq!(parse_ocr_value("  NOT_FOUND \n"), None);
         assert_eq!(parse_ocr_value(""), None);
         assert_eq!(parse_ocr_value(" SN-998877 "), Some("SN-998877".to_string()));
+    }
+
+    #[test]
+    fn resolve_log_file_uses_custom_or_default_path() {
+        let base = Path::new("/var/lib/seriallens");
+        assert_eq!(
+            resolve_log_file(None, base),
+            PathBuf::from("/var/lib/seriallens/logs/requests.log")
+        );
+        assert_eq!(
+            resolve_log_file(Some("   "), base),
+            PathBuf::from("/var/lib/seriallens/logs/requests.log")
+        );
+        assert_eq!(
+            resolve_log_file(Some(" /var/log/seriallens/ocr.log "), base),
+            PathBuf::from("/var/log/seriallens/ocr.log")
+        );
+    }
+
+    #[tokio::test]
+    async fn write_log_entry_creates_parent_dirs_and_appends() {
+        let unique_dir = env::temp_dir().join(format!(
+            "seriallens-log-test-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let log_path = unique_dir.join("nested").join("ocr.log");
+
+        write_log_entry(
+            &log_path,
+            "SERIAL",
+            "label.jpg",
+            "claude-haiku-5-5",
+            true,
+            Some("SN-12345"),
+        )
+        .await
+        .expect("should create nested dir and write log entry");
+
+        let content = fs::read_to_string(&log_path)
+            .await
+            .expect("should read written log file");
+        assert!(content.contains("Type: SERIAL | Model: claude-haiku-5-5 | File: label.jpg | Found: true | Result: SN-12345"));
+
+        let _ = fs::remove_dir_all(&unique_dir).await;
     }
 }
