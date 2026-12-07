@@ -102,5 +102,38 @@ Jika `API_KEY` dikosongkan, proteksi nonaktif dan server akan mencatat peringata
 - `CLAUDE_MODEL`: Model yang digunakan (default: `claude-haiku-5-5`).
 - `API_KEY`: Kunci untuk mengakses endpoint `/extract-*` lewat header `x-api-key`. Kosongkan untuk menonaktifkan.
 
+## 🐧 Deployment dengan systemd (Linux)
+
+SerialLens menyediakan unit file `systemd` di `deploy/seriallens.service` dengan user non-root (`DynamicUser=yes`), *graceful shutdown* (`SIGTERM`/`SIGINT`), auto-restart, dan hardening dasar.
+
+1. **Build & instal binary**
+   ```bash
+   cargo build --release
+   sudo install -m 0755 target/release/seriallens /usr/local/bin/seriallens
+   ```
+
+2. **Siapkan konfigurasi environment**
+   ```bash
+   sudo mkdir -p /etc/seriallens
+   sudo cp .env.example /etc/seriallens/.env
+   sudo chmod 600 /etc/seriallens/.env
+   sudo nano /etc/seriallens/.env
+   ```
+
+3. **Pasang dan aktifkan service**
+   ```bash
+   sudo cp deploy/seriallens.service /etc/systemd/system/seriallens.service
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now seriallens
+   ```
+
+4. **Pengelolaan & pemantauan log**
+   ```bash
+   sudo systemctl status seriallens
+   sudo systemctl restart seriallens
+   sudo journalctl -u seriallens -f
+   ```
+   Log permintaan OCR tersimpan otomatis di `/var/lib/seriallens/logs/requests.log`.
+
 ---
 Dibuat dengan ❤️ menggunakan [Rust](https://www.rust-lang.org) & [Axum](https://github.com/tokio-rs/axum).
