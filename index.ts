@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { logger } from 'hono/logger';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import Anthropic from '@anthropic-ai/sdk';
 import { appendFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -37,15 +37,49 @@ async function logRequest(type: string, filename: string, model: string, found: 
   }
 }
 
-// Inisialisasi Gemini
-const apiKey = process.env.GOOGLE_API_KEY;
-if (!apiKey) {
-  console.error('CRITICAL: GOOGLE_API_KEY is not set in environment variables');
+// Inisialisasi Claude (membaca ANTHROPIC_API_KEY dari environment)
+if (!process.env.ANTHROPIC_API_KEY) {
+  console.error('CRITICAL: ANTHROPIC_API_KEY is not set in environment variables');
 }
-const genAI = new GoogleGenerativeAI(apiKey || '');
-const modelName = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+const client = new Anthropic();
+const modelName = process.env.CLAUDE_MODEL || "claude-haiku-5-5";
 console.log(`Using model: ${modelName}`);
-const model = genAI.getGenerativeModel({ model: modelName });
+
+type ImageMediaType = 'image/jpeg' | 'image/png' | 'image/webp';
+
+// Kirim gambar + prompt ke Claude dan kembalikan teks jawabannya
+async function readTextFromImage(prompt: string, image: File): Promise<string> {
+  const arrayBuffer = await image.arrayBuffer();
+  const base64Image = Buffer.from(arrayBuffer).toString('base64');
+
+  const response = await client.messages.create({
+    model: modelName,
+    max_tokens: 256,
+    output_config: { effort: 'low' },
+    messages: [
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'image',
+            source: {
+              type: 'base64',
+              media_type: image.type as ImageMediaType,
+              data: base64Image,
+            },
+          },
+          { type: 'text', text: prompt },
+        ],
+      },
+    ],
+  });
+
+  return response.content
+    .filter((block) => block.type === 'text')
+    .map((block) => block.text)
+    .join('')
+    .trim();
+}
 
 app.get('/', (c) => {
   return c.text('SerialLens API is running! 🔍');
@@ -69,25 +103,12 @@ app.post('/extract-serial', async (c) => {
   }
 
   try {
-    const arrayBuffer = await image.arrayBuffer();
-    const base64Image = Buffer.from(arrayBuffer).toString('base64');
-
     const prompt = "Act as an OCR specialist. Find and return ONLY the serial number from this image. " +
                    "Look for labels like S/N, Serial No, or sequences of characters that look like a serial number. " +
                    "IMPORTANT: If no serial number is found, return exactly 'NOT_FOUND'. " +
                    "Return ONLY the serial number or 'NOT_FOUND', no explanations, no labels, no extra text.";
 
-    const result = await model.generateContent([
-      prompt,
-      {
-        inlineData: {
-          data: base64Image,
-          mimeType: image.type,
-        },
-      },
-    ]);
-
-    const rawResult = result.response.text().trim();
+    const rawResult = await readTextFromImage(prompt, image);
     const serialNumber = rawResult === 'NOT_FOUND' ? null : rawResult;
     const isFound = serialNumber !== null;
 
@@ -125,25 +146,12 @@ app.post('/extract-mac', async (c) => {
   }
 
   try {
-    const arrayBuffer = await image.arrayBuffer();
-    const base64Image = Buffer.from(arrayBuffer).toString('base64');
-
     const prompt = "Act as an OCR specialist. Find and return ONLY the MAC Address from this image. " +
                    "MAC addresses are typically 12-digit hexadecimal characters, often separated by colons (:) or hyphens (-). " +
                    "IMPORTANT: If no MAC Address is found, return exactly 'NOT_FOUND'. " +
                    "Return ONLY the MAC Address or 'NOT_FOUND', no explanations, no labels, no extra text.";
 
-    const result = await model.generateContent([
-      prompt,
-      {
-        inlineData: {
-          data: base64Image,
-          mimeType: image.type,
-        },
-      },
-    ]);
-
-    const rawResult = result.response.text().trim();
+    const rawResult = await readTextFromImage(prompt, image);
     const macAddress = rawResult === 'NOT_FOUND' ? null : rawResult;
     const isFound = macAddress !== null;
 
