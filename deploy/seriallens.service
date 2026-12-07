@@ -1,0 +1,38 @@
+[Unit]
+Description=SerialLens OCR API Service
+Documentation=https://github.com/wardix/seriallens
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/seriallens
+EnvironmentFile=/etc/seriallens/.env
+
+# Jalankan dengan user non-root dinamis dan direktori state terdedikasi
+DynamicUser=yes
+StateDirectory=seriallens
+WorkingDirectory=/var/lib/seriallens
+
+# Auto-restart saat gagal dan beri waktu graceful shutdown untuk request aktif
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+# Logging ke systemd journal
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=seriallens
+
+# Hardening keamanan dasar
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
